@@ -147,7 +147,7 @@ def get_hot_press(request):
 def get_news_test(request, month, day, year):
     try:
         bouts = Bout.objects.filter(month=month, day=day, year=year, away_roll__isnull=False)
-        data = get_claude_data(bouts, day)
+        data = get_report_data(bouts, day)
     except Exception as e:
         return Response(
             {'error': f'Error: {str(e)}'}, 
@@ -162,7 +162,7 @@ def get_news_test(request, month, day, year):
         status=status.HTTP_200_OK
     )
 
-def get_claude_data(bouts, day):
+def get_report_data(bouts, day):
     auto = []
     notable = []
     serializer = BoutFull(bouts, many=True)
