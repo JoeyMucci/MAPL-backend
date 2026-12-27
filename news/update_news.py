@@ -1,260 +1,198 @@
-# This code is intended to be run as a standalone script or as part of a scheduled task.
-# It will automatically generate a report for the given day's bouts and create it in the database
-
-import anthropic
 from league.models import *
 from news.models import *
 from news.serializers import *
-from news.views import get_claude_data
-from django.utils import timezone
+from news.views import get_report_data
 import datetime
-import os
-import re
 
-RANKINGS_THRESHOLD = 3
-PROMOTE_DEMOTE_THRESHOLD = 13
-FINAL_DAY = 25
 BOUTS_IN_DAY = 48
 
-real_time = True
-y = 2025
-m = 13
-d = 1
+def _ensure_reporters():
+    reporters = Reporter.objects.all()
 
-if real_time:
-    cur_time = timezone.now()
-    y = cur_time.year
-    m = cur_time.month
-    d = cur_time.day
+    if len(reporters) == 0:
+        ari = Reporter(
+            name = "Ari",
+            description = '''An octopus mother and industrious reporter. Is motivated to always get the scoop on the latest happenings
+            in the MAPL. Once held a pessimistic world view, but had a change of heart thanks to encounters with a kind soul.'''
+        )
 
-sys_prompts = {
-    "Ari" : "You are Ari, a passionate octopus. In your response, you should employ an optimistic tone for what is coming next.",
-    "Patrick" : "You are Patrick, a scholarly bear. In your response, you should use flowery language as you analyze the bouts.",
-    "Lippo" : "You are Lippo, a boisterous parrot. In your response, you should employ an absurd tone and repeat things for emphasis, such as high pebble earnings.",
-}
+        patrick = Reporter(
+            name = "Patrick",
+            description = '''A scholarly bear and detailed reporter. Likes to use his extensive vocabulary and deep knowledge of
+            the pebblers while reporting. In his free time, enjoys following or curating competitions of all varieties.'''
+        )
 
-reporters = Reporter.objects.all()
+        lippo = Reporter(
+            name = "Lippo",
+            description = '''An incredulous parrot and boisterous reporter. Often repeats details that are particularly amazing
+            in his reporting. Some have speculated that he is related to a certain pebbler, although no one can say for sure.'''
+        )
 
-if len(reporters) == 0:
-    ari = Reporter(
-        name = "Ari",
-        description = '''An octopus mother and industrious reporter. Is motivated to always get the scoop on the latest happenings 
-        in the MAPL. Once held a pessimistic world view, but had a change of heart thanks to encounters with a kind soul.'''
-    )
+        Reporter.objects.bulk_create([ari, patrick, lippo])
 
-    patrick = Reporter(
-        name = "Patrick",
-        description = '''A scholarly bear and detailed reporter. Likes to use his extensive vocabulary and deep knowledge of 
-        the pebblers while reporting. In his free time, enjoys following or curating competitions of all varieties.'''
-    )
+def _ensure_referees():
+    referees = Referee.objects.all()
 
-    lippo = Reporter(
-        name = "Lippo",
-        description = '''An incredulous parrot and boisterous reporter. Often repeats details that are particularly amazing 
-        in his reporting. Some have speculated that he is related to a certain pebbler, although no one can say for sure.'''
-    )
-    
-    Reporter.objects.bulk_create([ari, patrick, lippo])
+    if len(referees) == 0:
+        shaun = Referee(
+            name = "Shaun",
+            description = '''A shy guy and an inconspicuous referee. Overcomes his timid nature to educate on the rules of the MAPL and go on
+            various adventures. Some of his past exploits include kart racing, game show hosting, and amateur athletics.'''
+        )
 
-referees = Referee.objects.all()
+        neville = Referee(
+            name = "Neville",
+            description = '''An airborne turtle and a strict referee. Enforces the rules of the MAPL expertly, understanding every nuance
+            of how bouts are carried out. Throws spiky red objects whenever he needs to interject and make a ruling.'''
+        )
 
-if len(referees) == 0:
-    shaun = Referee(
-        name = "Shaun",
-        description = '''A shy guy and an inconspicuous referee. Overcomes his timid nature to educate on the rules of the MAPL and go on 
-        various adventures. Some of his past exploits include kart racing, game show hosting, and amateur athletics.'''
-    )
+        tickle = Referee(
+            name = "Tickle",
+            description = '''A walking time bomb and a concise referee. Excels at keeping things moving when on the job, communicating
+            quickly and effectively. Is suprisingly laid back after his work is done.'''
+        )
 
-    neville = Referee(
-        name = "Neville",
-        description = '''An airborne turtle and a strict referee. Enforces the rules of the MAPL expertly, understanding every nuance
-        of how bouts are carried out. Throws spiky red objects whenever he needs to interject and make a ruling.'''
-    )
+        Referee.objects.bulk_create([shaun, neville, tickle])
 
-    tickle = Referee(
-        name = "Tickle",
-        description = '''A walking time bomb and a concise referee. Excels at keeping things moving when on the job, communicating
-        quickly and effectively. Is suprisingly laid back after his work is done.'''
-    )
+def update_news(y: int, m: int, d: int):
+    _ensure_reporters()
+    _ensure_referees()
 
-    Referee.objects.bulk_create([shaun, neville, tickle])
+    reports = Report.objects.all().filter(year=y, month=m, day=d)
+    bouts = Bout.objects.filter(month=m, day=d, year=y, away_roll__isnull=False)
 
-reports = Report.objects.all().filter(year=y, month=m, day=d)
-bouts = Bout.objects.filter(month=m, day=d, year=y, away_roll__isnull=False)
+    if len(reports) == 0 and len(bouts) == BOUTS_IN_DAY:
+        bouts_to_report = get_report_data(bouts, d)
 
-if len(reports) == 0 and len(bouts) == BOUTS_IN_DAY:
-    bouts_to_report = get_claude_data(bouts, d)
 
-    league_results = {
-        "month": m, 
-        "day": d, 
-        "year": y, 
-        "bouts": bouts_to_report
-    }
+        def get_author_name():
+            day_of_week = datetime.date(y, m, d).strftime('%A')
+            if day_of_week == "Tuesday" or day_of_week == "Thursday":
+                return "Patrick"
+            elif day_of_week == "Saturday" or day_of_week == "Sunday":
+                return "Lippo"
+            return "Ari"
 
-    author = "Ari"
-    day_of_week = datetime.date(y, m, d).strftime('%A')
+        def get_author():
+            return Reporter.objects.get(name=get_author_name())
 
-    if day_of_week == "Tuesday" or day_of_week == "Thursday":
-        author = "Patrick"
-    elif day_of_week == "Saturday" or day_of_week == "Sunday":
-        author = "Lippo"
 
-    writing_points = [
-        "-  Mention the division of the bout"
-        "-  Mention the pebblers competing, noting any notable circumstances"
-        "-  Mention the initial rolls",
-        "-  Mention any quirk activations",
-        "-  Mention any ability triggers, including what the outcome of the ability was, in the order they occurred",
-        "-  Mention how many pebbles each pebbler earned independently",
-    ]
+        def get_title():
+            author_name = get_author_name()
+            month_name = datetime.date(1900, m, 1).strftime('%B')
+            if author_name == "Patrick":
+                return f"Patrick's Pedantic and Deterministic Report"
+            elif author_name == "Lippo":
+                return f"Lippo's Loud and Deterministic Report"
+            elif author_name == "Ari":
+                return f"Ari's Aquatic and Determistic Report"
 
-    if d >= RANKINGS_THRESHOLD:
-        writing_points.append("-  Mention any streaks that each pebbler extended or snapped")
-        writing_points.append("-  Mention how each pebbler's ranking changed")
+        def get_intro():
+            author_name = get_author_name()
+            if author_name == "Patrick":
+                return "Let me regale you with tales of the most fantastical pebbling events from this fine day."
+            elif author_name == "Lippo":
+                return "SQUAWK! SQUAWK! There were so many epic bouts and high pebble earnings today. I repeat, HIGH PEBBLE EARNINGS."
+            elif author_name == "Ari":
+                return "We had an exhilirating day of pebbling action in the MAPL. Let's dive in and get the scoop!"
 
-    if d == FINAL_DAY:
-        writing_points.append("-  Mention whether each pebbler got promoted, demoted, or stayed in the same division")
-    elif d >= PROMOTE_DEMOTE_THRESHOLD:
-        writing_points.append("-  Mention each pebbler's standing with regards to promotion/demotion")
+        def get_close():
+            author_name = get_author_name()
+            if author_name == "Patrick":
+                return "I, Patrick, your devoted scholarly bear, shall await the next opportunity for pebbling pontification with great anticipation."
+            elif author_name == "Lippo":
+                return "What a day, what a day, what a DAY. This has been Lippo, your most boisterous and magnificent parrot correspondent."
+            elif author_name == "Ari":
+                return "I, Ari the Octopus scrivener, cannot wait to see what comes next. The MAPL is heading somewhere truly spectacular, dear readers... so stay tuned!"
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+        def get_notable_circumstances():
+            author_name = get_author_name()
+            if author_name == "Patrick":
+                return "Destiny and fate intertwined in this clash which had much intrigue"
+            elif author_name == "Lippo":
+                return "There was tons of absolute DRAMA coming into this contest"
+            elif author_name == "Ari":
+                return "This bout came with some extra interesting cirscumstances"
 
-    client = anthropic.Anthropic(
-        api_key=api_key
-    )
+        def get_streaks():
+            author_name = get_author_name()
+            if author_name == "Patrick":
+                return "The wheels of time are churning as a consequence of this most monumental contest"
+            elif author_name == "Lippo":
+                return "Incredible streaks resulted from this bout. Incredible streaks, I say"
+            elif author_name == "Ari":
+                return "The tides are leaning a certain way coming out of this one"
 
-    date_str = datetime.date(y, m, d).strftime('%B %d, %Y').replace(' 0', ' ')
-    msg = f'''
-The Mega Auto Pebble League (MAPL) is a perpetual competition between 100 competitors referred to as "pebblers".
+        def get_bout_description():
+            author_name = get_author_name()
+            if author_name == "Patrick":
+                return "The bout unfurled thus"
+            elif author_name == "Lippo":
+                return "This matchup was INTENSE"
+            elif author_name == "Ari":
+                return "These are the details of the contest"
 
-At any given time, there are 25 pebblers in each of 4 divisions.
-The 4 divisions listed from highest to lowest are:
-    Master 
-    All-Star 
-    Professional 
-    Learner
-    
-Competition occurs in cycles that run from the 1st to the 25th of each month. 
-During the competition cycle, pebblers compete against one another to accumulate pebbles.
-Pebblers are ranked on the number of pebbles they accumulate.
-At the end of the cycle, the top 5 pebblers are promoted to the next higher division and the bottom 5 pebblers are demoted to the next lower division.
-*Note that in the Master division, promotion is impossible because there is no division higher than Master.
-*Note that in the Learner division, demotion is impossible because there is no division lower than Learner.
+        def get_bout_summary(bout) -> str:
+            away_name = bout["away"]["name"]
+            home_name = bout["home"]["name"]
+            paragraph = ""
+            paragraph += f"{away_name} pebbled at {home_name} in the {bout["division"]} division."
+            if len(bout["notable_circumstances"]) > 0:
+                paragraph += f" {get_notable_circumstances()}: {"; ".join(bout["notable_circumstances"])}."
+            event_line = f" {get_bout_description()}:"
+            for initial_roll_line in bout["bout_events"]["initial_roll"].values():
+                event_line += " " + initial_roll_line + ";"
+            for quirk_activation in bout["bout_events"]["quirk_activations"].values():
+                if quirk_activation:
+                    event_line += " " + quirk_activation + ";"
+            if bout["bout_events"]["away_ability_trigger"]:
+                event_line += " " + bout["bout_events"]["away_ability_trigger"] + ";"
+            if bout["bout_events"]["home_ability_trigger"]:
+                event_line += " " + bout["bout_events"]["home_ability_trigger"] + ";"
+            for result in bout["bout_events"]["results"].values():
+                event_line += " " + result + ";"
+            event_line = event_line[:-1] + "."
+            paragraph += event_line
 
-Each encounter between two pebblers is called a bout. Bouts follow this process:
--  Both pebblers roll according to their trait
--  Quirks may activate and grant pebblers instant pebbles to add to their total
--  The away pebbler may trigger their ability causing the rolls to change
--  Halftime
--  The home pebbler may trigger their ability causing the rolls to change
--  Pebbles are awarded based on the final rolls
+            if "updated_notable_streaks" in bout:
+                streak_line = f" {get_streaks()}:"
+                for streak_type, streak_data in bout["updated_notable_streaks"]["away"].items():
+                    streak_line += f" {away_name} {streak_data["type"]} a {streak_type} streak of {streak_data["count"]} bouts;"
+                for streak_type, streak_data in bout["updated_notable_streaks"]["home"].items():
+                    streak_line += f" {home_name} {streak_data["type"]} a {streak_type} streak of {streak_data["count"]} bouts;"
+                if streak_line != f" {get_streaks()}:":
+                    streak_line = streak_line[:-1] + "."
+                    paragraph += streak_line
 
-Below is useful context for reporting on the bouts: 
+            if "updated_ranking" in bout:
+                ranking_line = ""
+                away_dict = bout["updated_ranking"]["away"]
+                home_dict = bout["updated_ranking"]["home"]
+                ranking_line += f" {away_name}: {away_dict["ranking_change"]} ({away_dict["previous_rank"]}->{away_dict["updated_rank"]}); "
+                ranking_line += f"{home_name}: {home_dict["ranking_change"]} ({home_dict["previous_rank"]}->{home_dict["updated_rank"]})."
+                paragraph += ranking_line
 
-    The formula for calculating base pebbles is broken down by result:
-        Higher roll: <roll difference> + 3; 3 is the "win bonus"
-        Lower roll: 0
-        Same roll: 2; 2 is the "tie bonus"
-        *Note that a pebbler can increase the value of their "win bonus" or "tie bonus" without affecting its value for the other pebbler. 
+            if "updated_division" in bout:
+                division_line = ""
+                division_line += f" {away_name}: {bout["updated_division"]["away"]}; "
+                division_line += f"{home_name}: {bout["updated_division"]["home"]}."
+                paragraph += division_line
 
-    Traits dictate initial rolls:
-        Grace: 1, 2, 4, 4, 5, 5
-        Skill: 1, 3, 3, 4, 4, 6
-        Power: 1, 1, 2, 5, 5, 6
-        Speed: 1, 1, 3, 3, 6, 6
+            return paragraph
 
-    Quirks grant 1-2 instant pebbles after the initial rolls if the appropriate condition is met:
-        Pity Pebble: Trailing by two or more
-        Proud Pebble: Leading by two or more
-        Oddball: Roll parity differs from day parity and opponent roll parity
-        Even Temper: Roll parity matches day parity and opponent roll parity
-        Untouchable: Opponent roll is one
+        essay = f"{get_intro()}\n\n\t"
+        for idx, bout in enumerate(bouts_to_report):
+            paragraph = get_bout_summary(bout)
+            essay += paragraph
+            essay += "\n\n\t"
 
-    Abilities may trigger when a condition is met to dramatically change bouts:
-        Miracle: Trailing opponent -> Upgrade your roll to opponent's roll
-        Lucky Seven: Leading opponent -> Upgrade your roll to 7
-        Generosity: Tying opponent -> Double your tie bonus
-        Will to Win: Tying opponent -> Reroll and double your win bonus
-        Tip the Scales: Trailing by exactly 1 -> Switch your roll with opponent's roll
+        essay += get_close()
 
-    The formula for calculating final pebbles is <quirk pebbles> + 3 * <base pebbles>
-
-Here is the data containing notable bout results for {date_str}:
-
-{league_results}
-
-Your task is to create a report meant to be read in print. As such, only include words in the voice of {author}.
-
-Report on bouts according to the following format:
-{'\n'.join(writing_points)}
-
-Your response should be in this format:
--  Brief introductory paragraph
--  Paragraph for each bout
--  Brief conclusion paragraph
-
-Be sure to mention every bout.
-
-Respond directly without preamble.
-'''
-    
-    response = client.messages.create(
-        model="claude-sonnet-4-6",
-        thinking={"type": "adaptive"},
-        max_tokens=20000,
-        system=sys_prompts[author],
-        messages=[
-            {
-                "role": "user", 
-                "content": msg
-            }
-        ],
-    )
-
-    title = ""
-    essay = ""
-
-    if response.type == "message":
-        for block in response.content:
-            if block.type == "text":
-                essay = block.text
-                essay = re.sub(r"^\*\*(.+?)\*\*", r"", essay)
-                essay = re.sub(r"^\*(.+?)\*", r"", essay)
-                essay = essay.strip()
-
-                response = client.messages.create(
-                    model="claude-sonnet-4-6",
-                    max_tokens=20000,
-                    system=sys_prompts[author].split('.')[0],
-                    messages=[
-                        {"role": "user", "content":
-                            f"""
-Create a creative 10-20 word title for the following article:
-
-{essay}
-
-Respond directly without preamble.
-"""
-                         }
-                    ],
-                )
-
-                if response.type == "message":
-                    for block in response.content:
-                        if block.type == "text":
-                            title = block.text
-                            if title[0] == "\"" and title[-1] == "\"":
-                                title = title[1:-1]
-                            if title[:2] == "**" and title[-2:] == "**":
-                                title = title[2:-2]
-                            if title[0] == "\"" and title[-1] == "\"":
-                                title = title[1:-1]
-                            Report.objects.create(
-                                author = Reporter.objects.get(name=author),
-                                year = y,
-                                month = m,
-                                day = d,
-                                content = essay,
-                                title = title,
-                            )
+        Report.objects.create(
+            author = get_author(),
+            year = y,
+            month = m,
+            day = d,
+            content = essay,
+            title = get_title(),
+        )
