@@ -8,6 +8,7 @@ import importlib
 import league.setup_vars as sv
 importlib.reload(sv)
 from datetime import datetime, timezone as dt_timezone
+from news.update_news import update_news
 
 # Note: This is a one-time setup function for setting up the league
 # The league will start one month after the year/month specified
@@ -144,7 +145,7 @@ def play_bout(bout : Bout) -> None:
             bout.home_roll_final = bout.home_roll_half
 
         return away_draw_mult, home_draw_mult, away_win_mult, home_win_mult
-        
+
     # Get the away and home pebbler objects
     away_pebbler = bout.away
     home_pebbler = bout.home
@@ -218,7 +219,7 @@ def play_bout(bout : Bout) -> None:
 
     if bout.last_in_day:
         rerank_divisions(bout.year, bout.month)
-
+        update_news(bout.year, bout.month, bout.day)
         # Prepare the next month if this is the last bout of the month
         if bout.day == sv.num_days:
             prepare_next_month(bout.year, bout.month)
